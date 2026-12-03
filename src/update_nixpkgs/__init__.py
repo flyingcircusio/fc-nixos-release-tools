@@ -20,7 +20,7 @@ VERSIONS = {
         fc_branch="nixos-26.05",
     ),
     "26.11": NixpkgsBranchPattern(
-        upstream_branch="nixos-26.11-small",
+        upstream_branch="nixos-26.11",
         fc_branch="nixos-26.11",
     ),
 }
