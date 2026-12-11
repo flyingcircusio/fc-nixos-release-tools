@@ -3,7 +3,8 @@ name: update-nixpkgs
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "3 3 * * *"
+    - cron: "27 3 * * *"
+      timezone: "Europe/Berlin"
 
 jobs:
   run-nixpkgs-update:

@@ -3,8 +3,9 @@ name: auto-merge
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "5 10-21 * * 1-5"
-
+    # Nearly random minutes, not at the start of the hour
+    - cron: "21,48 10-21 * * 1-5"
+      timezone: "Europe/Berlin"
 jobs:
   run-auto-merge:
     runs-on: ubuntu-latest
