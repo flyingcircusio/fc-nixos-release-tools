@@ -1,82 +1,66 @@
+import csv
 import datetime
+from pathlib import Path
 
 from rich import print
 from rich.markdown import Markdown
 from rich.prompt import Confirm, Prompt
 
+from release.state import Release
+
 from .command import Command, step
-from .git import FC_DOCS
+from .git import FC_NIXOS
 from .markdown import MarkdownTree
 from .utils import trigger_doc_update, wait_for_successful_hydra_build
 
-FRAGMENTS_DIR = FC_DOCS.path / "changelog.d"
 
-RELEASE_INDEX_TEMPLATE = """\
-# {year}
-
-Releases performed in {year}.
-
-```{{toctree}}
-:maxdepth: 1
-
-{releases}
-```
-"""
-
-YEAR_INDEX_TEMPLATE = """\
-(changelog)=
-
-# Changelog
-
-Here follows a short description of all user-visible changes made to our
-infrastructure in reverse chronological order.
-
-```{{toctree}}
-:maxdepth: 1
-
-{years}
-
-```
-"""
+def confirm_default_branch() -> str:
+    default_branch = FC_NIXOS.default_branch()
+    while (
+        branch := Prompt.ask(
+            "Enter the fc-nixos branch to use for the changelog. This should be the default branch.",
+            default=default_branch,
+        )
+    ) is None:
+        continue
+    return branch
 
 
-def update_index(year: str) -> None:
-    year_index_file = FC_DOCS.path / "src/changes/index.md"
-    years = [
-        e.name + "/index"
-        for e in FC_DOCS.path.glob("src/changes/*")
-        if e.is_dir()
-    ]
-    year_index_content = YEAR_INDEX_TEMPLATE.format(
-        years="\n".join(sorted(years, reverse=True))
+def update_index(release: Release) -> None:
+    assert release.date
+
+    release_index_file = (
+        FC_NIXOS.path / f"src/changes/{release.date.year}/index.csv"
     )
-    year_index_file.write_text(year_index_content)
+    with release_index_file.open("r", newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
 
-    release_index_file = FC_DOCS.path / f"src/changes/{year}/index.md"
-    releases = [
-        e.name.removesuffix(".md")
-        for e in FC_DOCS.path.glob(f"src/changes/{year}/r*.md")
-        if e.is_file()
-    ]
-    release_index_content = RELEASE_INDEX_TEMPLATE.format(
-        year=year, releases="\n".join(sorted(releases))
+    rows.insert(
+        1,
+        [
+            f"[{release.date.year}_{release.release_num}]({release.date.year}/r{release.release_num}.md)",
+            release.date.isoformat(),
+            ", ".join(release.branches.keys()),
+        ],
     )
-    release_index_file.write_text(release_index_content)
 
-    FC_DOCS._git(
+    with release_index_file.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerows(rows)
+
+    FC_NIXOS._git(
         "add",
-        str(release_index_file.relative_to(FC_DOCS.path)),
-        str(year_index_file.relative_to(FC_DOCS.path)),
+        str(release_index_file.relative_to(FC_NIXOS.path)),
     )
 
 
 def next_release_id(date: datetime.date) -> str:
-    FC_DOCS.ensure_repo()
-    FC_DOCS.checkout("master", reset=True, clean=True)
+    FC_NIXOS.ensure_repo()
+    FC_NIXOS.checkout(confirm_default_branch(), reset=True, clean=True)
 
     years = sorted(
         int(e.name)
-        for e in FC_DOCS.path.glob("src/changes/*")
+        for e in FC_NIXOS.path.glob("doc/src/changes/*")
         if e.is_dir() and e.name.isdigit()
     )
     if not years or years[-1] != date.year:
@@ -84,7 +68,7 @@ def next_release_id(date: datetime.date) -> str:
 
     releases = [
         e.name.removesuffix(".md").removeprefix("r")
-        for e in FC_DOCS.path.glob(f"src/changes/{years[-1]}/r*.md")
+        for e in FC_NIXOS.path.glob(f"doc/src/changes/{years[-1]}/r*.md")
         if e.is_file()
     ]
     releases = sorted(int(r) for r in releases if r.isdigit())
@@ -115,10 +99,11 @@ def collect_changelogs(release) -> MarkdownTree:
             )
         changelog |= frag
     changelog.move_to_end("Detailed Changes")
-    changelog.add_header(f"Release {release.id} ({release.date.isoformat()})")
     changelog.entries.insert(
-        0, f"---\nPublish Date: '{release.date.isoformat()}'\n---"
+        0, "*All releases: [changelog archive](../index.md).*"
     )
+    changelog.add_header(f"Release {release.id} ({release.date.isoformat()})")
+    changelog.entries.insert(0, f"---\ndate: '{release.date.isoformat()}'\n---")
 
     print(Markdown(changelog.to_str()))
     print()
@@ -157,8 +142,8 @@ class Doc(Command):
     @step(skip_seen=False)
     def fetch_repo(self):
         """Update documentation repository"""
-        FC_DOCS.ensure_repo()
-        FC_DOCS.checkout("master", reset=True, clean=True)
+        FC_NIXOS.ensure_repo()
+        FC_NIXOS.checkout(confirm_default_branch(), reset=True, clean=True)
 
     @step
     def collect_changelogs(self):
@@ -166,27 +151,27 @@ class Doc(Command):
         changelog = collect_changelogs(self.release)
 
         new_file = (
-            FC_DOCS.path
+            FC_NIXOS.path
             / f"src/changes/{self.release.year}/r{self.release.release_num}.md"
         )
         new_file.parent.mkdir(exist_ok=True)
         new_file.write_text(changelog.to_str())
 
-        update_index(self.release.year)
+        update_index(self.release)
 
-        FC_DOCS._git("add", str(new_file.relative_to(FC_DOCS.path)))
-        FC_DOCS._git("commit", "-m", f"add changelog {self.release.id}")
+        FC_NIXOS._git("add", str(new_file.relative_to(FC_NIXOS.path)))
+        FC_NIXOS._git("commit", "-m", f"add changelog {self.release.id}")
 
     @step
     def push(self):
         """Push changes"""
-        FC_DOCS._git("push", "origin", "master")
+        FC_NIXOS._git("push", "origin", "master")
         print("Changes have been pushed.")
 
     @step
     def trigger_changelog_update(self):
         """Update documentation on website"""
-        commit_hash = FC_DOCS.rev_parse("master")
+        commit_hash = FC_NIXOS.rev_parse("master")
         wait_for_successful_hydra_build("doc", commit_hash, "platformDoc")
         trigger_doc_update()
 

@@ -55,6 +55,12 @@ class GitRepo:
         out = self._git("remote", "-v")
         return set(re.findall(r"^origin\s(.+?)\s\(.+\)$", out, re.MULTILINE))
 
+    def default_branch(self) -> str | None:
+        out = self._git("remote", "show", "origin")
+        match = re.search(r"^\s*HEAD branch: (.*)$", out, flags=re.MULTILINE)
+        if match:
+            return match.group(1)
+
     def rev_parse(self, rev: str):
         return self._git("rev-parse", "--verify", rev).strip()
 
@@ -103,7 +109,6 @@ class GitRepo:
                 raise RuntimeError()
 
 
-FC_DOCS = GitRepo(WORK_DIR / "doc", "git@github.com:flyingcircusio/doc.git")
 FC_NIXOS = GitRepo(
     WORK_DIR / "fc-nixos", "git@github.com:flyingcircusio/fc-nixos.git"
 )
